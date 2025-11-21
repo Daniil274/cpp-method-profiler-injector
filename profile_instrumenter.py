@@ -208,17 +208,62 @@ class CppProfileInstrumenter:
 
         while i < len(lines):
             line = lines[i]
+            stripped = line.strip()
 
-            # Pattern to match method definitions: ClassName::methodName
-            method_pattern = r'(\w+(?:<[^>]+>)?)::(~?\w+)\s*\('
-            match = re.search(method_pattern, line)
+            # Skip lines that are clearly not method definitions
+            if not stripped or stripped.startswith('//') or stripped.startswith('/*'):
+                i += 1
+                continue
+
+            # Pattern to match method definitions with REQUIRED return type
+            # Format: ReturnType ClassName::methodName(
+            # Matches: void Class::method(, int Class::method(, QString* Class::method(
+            # Also matches constructors/destructors: Class::Class(, Class::~Class(
+
+            # First, try to match constructor/destructor (no return type)
+            ctor_dtor_pattern = r'^(\w+(?:<[^>]+>)?)::(~?\1)\s*\('
+            ctor_match = re.search(ctor_dtor_pattern, stripped)
+
+            if ctor_match:
+                # Constructor or destructor
+                class_name = ctor_match.group(1)
+                method_name = ctor_match.group(2)
+                method_full_name = f"{class_name}::{method_name}"
+                self.log(f"Found constructor/destructor: {method_full_name} at line {i+1}")
+                match = ctor_match
+            else:
+                # Regular method - MUST have return type
+                # Pattern: one or more words (return type) followed by ClassName::methodName
+                method_pattern = r'^([\w:<>,]+(?:\s*[\*&]+)?)\s+(\w+(?:<[^>]+>)?)::(~?\w+)\s*\('
+                method_match = re.search(method_pattern, stripped)
+
+                if method_match:
+                    return_type = method_match.group(1)
+                    class_name = method_match.group(2)
+                    method_name = method_match.group(3)
+                    method_full_name = f"{class_name}::{method_name}"
+
+                    # Additional validation: return type should not be a keyword that indicates non-definition
+                    invalid_keywords = ['return', 'emit', 'if', 'while', 'for', 'switch',
+                                       'case', 'delete', 'new', 'throw', 'catch', 'Q_ARG']
+                    if return_type in invalid_keywords:
+                        i += 1
+                        continue
+
+                    self.log(f"Found method: {method_full_name} (return type: {return_type}) at line {i+1}")
+                    match = method_match
+                else:
+                    match = None
 
             if match:
-                class_name = match.group(1)
-                method_name = match.group(2)
+                class_name = match.group(1) if ctor_match else match.group(2)
+                method_name = match.group(2) if ctor_match else match.group(3)
                 method_full_name = f"{class_name}::{method_name}"
 
-                self.log(f"Found method: {method_full_name} at line {i+1}")
+                # Check if the line ends with semicolon (function declaration, not definition)
+                if stripped.rstrip().endswith(';'):
+                    i += 1
+                    continue
 
                 # Find the opening brace
                 brace_line_idx = self.find_opening_brace(lines, i)
