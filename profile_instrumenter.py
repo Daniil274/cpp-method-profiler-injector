@@ -233,15 +233,20 @@ class CppProfileInstrumenter:
                 match = ctor_match
             else:
                 # Regular method - MUST have return type
-                # Pattern: one or more words (return type) followed by ClassName::methodName
-                method_pattern = r'^([\w:<>,]+(?:\s*[\*&]+)?)\s+(\w+(?:<[^>]+>)?)::(~?\w+)\s*\('
+                # Pattern: ReturnType[*&] ClassName::methodName(
+                # The key: only ONE space between return type and ClassName, and ONLY after *, &, or word
+                # Valid: "void ClassName::", "int* ClassName::", "QString& ClassName::"
+                # Invalid: "value = QSqlQueryModel::" (has = before Class)
+                method_pattern = r'^([\w:<>,]+)\s*([\*&]+)?\s+(\w+(?:<[^>]+>)?)::(~?\w+)\s*\('
                 method_match = re.search(method_pattern, stripped)
 
                 if method_match:
                     return_type = method_match.group(1)
-                    class_name = method_match.group(2)
-                    method_name = method_match.group(3)
+                    pointer_ref = method_match.group(2) or ''  # *, &, or empty
+                    class_name = method_match.group(3)
+                    method_name = method_match.group(4)
                     method_full_name = f"{class_name}::{method_name}"
+                    full_return_type = return_type + pointer_ref
 
                     # Additional validation: return type should not be a keyword that indicates non-definition
                     invalid_keywords = ['return', 'emit', 'if', 'while', 'for', 'switch',
@@ -250,14 +255,14 @@ class CppProfileInstrumenter:
                         i += 1
                         continue
 
-                    self.log(f"Found method: {method_full_name} (return type: {return_type}) at line {i+1}")
+                    self.log(f"Found method: {method_full_name} (return type: {full_return_type}) at line {i+1}")
                     match = method_match
                 else:
                     match = None
 
             if match:
-                class_name = match.group(1) if ctor_match else match.group(2)
-                method_name = match.group(2) if ctor_match else match.group(3)
+                class_name = match.group(1) if ctor_match else match.group(3)
+                method_name = match.group(2) if ctor_match else match.group(4)
                 method_full_name = f"{class_name}::{method_name}"
 
                 # Check if the line ends with semicolon (function declaration, not definition)
